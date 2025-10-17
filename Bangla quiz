@@ -1,0 +1,963 @@
+pom.xml
+src/main/java/com/example/quiz/MainApp.java
+src/main/java/com/example/quiz/Db.java
+src/main/java/com/example/quiz/AppState.java
+
+src/main/java/com/example/quiz/model/User.java
+src/main/java/com/example/quiz/model/Question.java
+src/main/java/com/example/quiz/model/Attempt.java
+src/main/java/com/example/quiz/model/AttemptAnswer.java
+
+src/main/java/com/example/quiz/dao/UserDao.java
+src/main/java/com/example/quiz/dao/QuestionDao.java
+src/main/java/com/example/quiz/dao/AttemptDao.java
+src/main/java/com/example/quiz/dao/AttemptAnswerDao.java
+
+src/main/java/com/example/quiz/service/AuthService.java
+src/main/java/com/example/quiz/service/QuizService.java
+src/main/java/com/example/quiz/service/ScoreService.java
+
+src/main/java/com/example/quiz/ui/Navigation.java
+src/main/java/com/example/quiz/ui/LoginController.java
+src/main/java/com/example/quiz/ui/DashboardController.java
+src/main/java/com/example/quiz/ui/QuizController.java
+src/main/java/com/example/quiz/ui/ScoresController.java
+src/main/java/com/example/quiz/ui/AttemptDetailsController.java
+
+src/main/resources/fxml/login.fxml
+src/main/resources/fxml/dashboard.fxml
+src/main/resources/fxml/quiz.fxml
+src/main/resources/fxml/scores.fxml
+src/main/resources/fxml/attempt_details.fxml
+
+src/main/resources/application.css
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+         https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId>
+  <artifactId>bangla-quiz</artifactId>
+  <version>1.0.0</version>
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <maven.compiler.source>17</maven.compiler.source>
+    <maven.compiler.target>17</maven.compiler.target>
+    <javafx.version>21.0.5</javafx.version>
+  </properties>
+
+  <dependencies>
+    <!-- JavaFX modules -->
+    <dependency>
+      <groupId>org.openjfx</groupId>
+      <artifactId>javafx-controls</artifactId>
+      <version>${javafx.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.openjfx</groupId>
+      <artifactId>javafx-fxml</artifactId>
+      <version>${javafx.version}</version>
+    </dependency>
+
+    <!-- SQLite JDBC -->
+    <dependency>
+      <groupId>org.xerial</groupId>
+      <artifactId>sqlite-jdbc</artifactId>
+      <version>3.45.3.0</version>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <!-- JavaFX Maven Plugin for run -->
+      <plugin>
+        <groupId>org.openjfx</groupId>
+        <artifactId>javafx-maven-plugin</artifactId>
+        <version>${javafx.version}</version>
+        <configuration>
+          <mainClass>com.example.quiz.MainApp</mainClass>
+          <launcher>launcher</launcher>
+          <jlinkZip>false</jlinkZip>
+          <stripDebug>false</stripDebug>
+          <noManPages>true</noManPages>
+          <noHeaderFiles>true</noHeaderFiles>
+          <compress>2</compress>
+          <runtime>null</runtime>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>
+package com.example.quiz;
+
+import com.example.quiz.ui.Navigation;
+import javafx.application.Application;
+import javafx.scene.Scene;
+import javafx.stage.Stage;
+
+public class MainApp extends Application {
+    @Override
+    public void start(Stage stage) {
+        Db.init(); // create schema + seed if needed
+
+        Scene scene = new Scene(Navigation.load("fxml/login.fxml"), 420, 520);
+        scene.getStylesheets().add(getClass().getResource("/application.css").toExternalForm());
+        stage.setTitle("বাংলা কুইজ");
+        stage.setScene(scene);
+        stage.setResizable(false);
+        stage.show();
+        Navigation.setStage(stage);
+    }
+
+    public static void main(String[] args) {
+        launch(args);
+    }
+}
+package com.example.quiz;
+
+import java.sql.*;
+
+public class Db {
+    private static final String URL = "jdbc:sqlite:quiz.db";
+
+    public static Connection get() throws SQLException {
+        return DriverManager.getConnection(URL);
+    }
+
+    public static void init() {
+        try (Connection c = get(); Statement st = c.createStatement()) {
+            st.execute("PRAGMA foreign_keys=ON");
+
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS users(
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  name TEXT NOT NULL,
+                  email TEXT NOT NULL UNIQUE,
+                  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )""");
+
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS questions(
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  text_bn TEXT NOT NULL,
+                  option_a_bn TEXT NOT NULL,
+                  option_b_bn TEXT NOT NULL,
+                  option_c_bn TEXT NOT NULL,
+                  option_d_bn TEXT NOT NULL,
+                  correct_index INTEGER NOT NULL CHECK (correct_index BETWEEN 0 AND 3),
+                  points INTEGER NOT NULL DEFAULT 1
+                )""");
+
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS attempts(
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  user_id INTEGER NOT NULL,
+                  started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                  finished_at TIMESTAMP,
+                  total_score INTEGER NOT NULL DEFAULT 0,
+                  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+                )""");
+
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS attempt_answers(
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  attempt_id INTEGER NOT NULL,
+                  question_id INTEGER NOT NULL,
+                  selected_index INTEGER NOT NULL CHECK (selected_index BETWEEN 0 AND 3),
+                  is_correct INTEGER NOT NULL CHECK (is_correct IN (0,1)),
+                  score INTEGER NOT NULL DEFAULT 0,
+                  UNIQUE(attempt_id, question_id),
+                  FOREIGN KEY(attempt_id) REFERENCES attempts(id) ON DELETE CASCADE,
+                  FOREIGN KEY(question_id) REFERENCES questions(id) ON DELETE CASCADE
+                )""");
+
+            // Seed exactly 5 questions if empty
+            try (ResultSet rs = st.executeQuery("SELECT COUNT(*) AS cnt FROM questions")) {
+                if (rs.next() && rs.getInt("cnt") == 0) {
+                    PreparedStatement ps = c.prepareStatement("""
+                        INSERT INTO questions(text_bn, option_a_bn, option_b_bn, option_c_bn, option_d_bn, correct_index, points)
+                        VALUES(?,?,?,?,?,?,?)
+                    """);
+                    insertQ(ps, "বাংলাদেশের রাজধানী কোথায়?", "চট্টগ্রাম", "ঢাকা", "খুলনা", "সিলেট", 1, 1);
+                    insertQ(ps, "স্বাধীনতার ঘোষণা কবে?", "৭ মার্চ", "২৫ মার্চ", "২৬ মার্চ", "১৬ ডিসেম্বর", 2, 1);
+                    insertQ(ps, "বাংলা বর্ণমালায় স্বরবর্ণ কয়টি?", "৭", "১১", "১০", "৯", 1, 1);
+                    insertQ(ps, "‘কোপা’ কোন খেলার ট্রফি?", "ক্রিকেট", "ফুটবল", "টেনিস", "হকি", 1, 1);
+                    insertQ(ps, "পাই (π) আনুমানিক মান কত?", "২.৭১", "১.৬১", "৩.১৪", "১.৪১", 2, 1);
+                    ps.close();
+                }
+            }
+
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+    }
+
+    private static void insertQ(PreparedStatement ps, String t, String a, String b, String c, String d, int idx, int pts) throws SQLException {
+        ps.setString(1, t);
+        ps.setString(2, a);
+        ps.setString(3, b);
+        ps.setString(4, c);
+        ps.setString(5, d);
+        ps.setInt(6, idx);
+        ps.setInt(7, pts);
+        ps.executeUpdate();
+    }
+}
+package com.example.quiz;
+
+import com.example.quiz.model.User;
+
+public class AppState {
+    private static User currentUser;
+    private static Long currentAttemptId;
+
+    public static User getCurrentUser() { return currentUser; }
+    public static void setCurrentUser(User u) { currentUser = u; }
+
+    public static Long getCurrentAttemptId() { return currentAttemptId; }
+    public static void setCurrentAttemptId(Long id) { currentAttemptId = id; }
+}
+package com.example.quiz.model;
+
+public class User {
+    public long id;
+    public String name;
+    public String email;
+}
+package com.example.quiz.model;
+
+public class Question {
+    public long id;
+    public String textBn;
+    public String a, b, c, d;
+    public int correctIndex;
+    public int points;
+}
+package com.example.quiz.model;
+
+import java.time.LocalDateTime;
+
+public class Attempt {
+    public long id;
+    public long userId;
+    public String startedAt;   // store as text for simplicity
+    public String finishedAt;
+    public int totalScore;
+}
+package com.example.quiz.model;
+
+public class AttemptAnswer {
+    public long id;
+    public long attemptId;
+    public long questionId;
+    public int selectedIndex;
+    public boolean isCorrect;
+    public int score;
+}
+package com.example.quiz.dao;
+
+import com.example.quiz.Db;
+import com.example.quiz.model.User;
+
+import java.sql.*;
+
+public class UserDao {
+    public User findByEmail(String email) {
+        try (Connection c = Db.get();
+             PreparedStatement ps = c.prepareStatement("SELECT id,name,email FROM users WHERE email=?")) {
+            ps.setString(1, email);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    User u = new User();
+                    u.id = rs.getLong("id");
+                    u.name = rs.getString("name");
+                    u.email = rs.getString("email");
+                    return u;
+                }
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return null;
+    }
+
+    public User insert(String name, String email) {
+        try (Connection c = Db.get();
+             PreparedStatement ps = c.prepareStatement(
+                 "INSERT INTO users(name,email) VALUES(?,?)", Statement.RETURN_GENERATED_KEYS)) {
+            ps.setString(1, name);
+            ps.setString(2, email);
+            ps.executeUpdate();
+            try (ResultSet rs = ps.getGeneratedKeys()) {
+                if (rs.next()) {
+                    User u = new User();
+                    u.id = rs.getLong(1);
+                    u.name = name;
+                    u.email = email;
+                    return u;
+                }
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return null;
+    }
+}
+package com.example.quiz.dao;
+
+import com.example.quiz.Db;
+import com.example.quiz.model.Question;
+
+import java.sql.*;
+import java.util.ArrayList;
+import java.util.List;
+
+public class QuestionDao {
+    public List<Question> findAllOrdered() {
+        List<Question> list = new ArrayList<>();
+        try (Connection c = Db.get();
+             Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("SELECT * FROM questions ORDER BY id ASC")) {
+            while (rs.next()) {
+                Question q = new Question();
+                q.id = rs.getLong("id");
+                q.textBn = rs.getString("text_bn");
+                q.a = rs.getString("option_a_bn");
+                q.b = rs.getString("option_b_bn");
+                q.c = rs.getString("option_c_bn");
+                q.d = rs.getString("option_d_bn");
+                q.correctIndex = rs.getInt("correct_index");
+                q.points = rs.getInt("points");
+                list.add(q);
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return list;
+    }
+}
+package com.example.quiz.dao;
+
+import com.example.quiz.Db;
+import com.example.quiz.model.Attempt;
+
+import java.sql.*;
+import java.util.ArrayList;
+import java.util.List;
+
+public class AttemptDao {
+    public long startAttempt(long userId) {
+        try (Connection c = Db.get();
+             PreparedStatement ps = c.prepareStatement(
+                 "INSERT INTO attempts(user_id,total_score) VALUES(?,0)", Statement.RETURN_GENERATED_KEYS)) {
+            ps.setLong(1, userId);
+            ps.executeUpdate();
+            try (ResultSet rs = ps.getGeneratedKeys()) {
+                if (rs.next()) return rs.getLong(1);
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return -1;
+    }
+
+    public void finishAttempt(long attemptId, int totalScore) {
+        try (Connection c = Db.get();
+             PreparedStatement ps = c.prepareStatement(
+                 "UPDATE attempts SET finished_at=CURRENT_TIMESTAMP, total_score=? WHERE id=?")) {
+            ps.setInt(1, totalScore);
+            ps.setLong(2, attemptId);
+            ps.executeUpdate();
+        } catch (SQLException e) { e.printStackTrace(); }
+    }
+
+    public List<Attempt> findByUser(long userId, int limit, int offset) {
+        List<Attempt> list = new ArrayList<>();
+        try (Connection c = Db.get();
+             PreparedStatement ps = c.prepareStatement(
+                 "SELECT * FROM attempts WHERE user_id=? ORDER BY id DESC LIMIT ? OFFSET ?")) {
+            ps.setLong(1, userId);
+            ps.setInt(2, limit);
+            ps.setInt(3, offset);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Attempt a = new Attempt();
+                    a.id = rs.getLong("id");
+                    a.userId = rs.getLong("user_id");
+                    a.startedAt = rs.getString("started_at");
+                    a.finishedAt = rs.getString("finished_at");
+                    a.totalScore = rs.getInt("total_score");
+                    list.add(a);
+                }
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return list;
+    }
+
+    public int sumScore(long attemptId) {
+        try (Connection c = Db.get();
+             PreparedStatement ps = c.prepareStatement(
+                 "SELECT COALESCE(SUM(score),0) AS s FROM attempt_answers WHERE attempt_id=?")) {
+            ps.setLong(1, attemptId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return rs.getInt("s");
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return 0;
+    }
+}
+package com.example.quiz.dao;
+
+import com.example.quiz.Db;
+
+import java.sql.*;
+import java.util.ArrayList;
+import java.util.List;
+
+public class AttemptAnswerDao {
+    public void upsert(long attemptId, long questionId, int selectedIndex, boolean correct, int score) {
+        try (Connection c = Db.get()) {
+            // Try update first
+            try (PreparedStatement upd = c.prepareStatement("""
+                UPDATE attempt_answers
+                SET selected_index=?, is_correct=?, score=?
+                WHERE attempt_id=? AND question_id=?""")) {
+                upd.setInt(1, selectedIndex);
+                upd.setInt(2, correct ? 1 : 0);
+                upd.setInt(3, score);
+                upd.setLong(4, attemptId);
+                upd.setLong(5, questionId);
+                int rows = upd.executeUpdate();
+                if (rows == 0) {
+                    try (PreparedStatement ins = c.prepareStatement("""
+                        INSERT INTO attempt_answers(attempt_id,question_id,selected_index,is_correct,score)
+                        VALUES(?,?,?,?,?)""")) {
+                        ins.setLong(1, attemptId);
+                        ins.setLong(2, questionId);
+                        ins.setInt(3, selectedIndex);
+                        ins.setInt(4, correct ? 1 : 0);
+                        ins.setInt(5, score);
+                        ins.executeUpdate();
+                    }
+                }
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+    }
+
+    public List<AnswerRow> findByAttempt(long attemptId) {
+        List<AnswerRow> list = new ArrayList<>();
+        try (Connection c = Db.get();
+             PreparedStatement ps = c.prepareStatement("""
+             SELECT aa.question_id, aa.selected_index, aa.is_correct, aa.score,
+                    q.text_bn, q.option_a_bn, q.option_b_bn, q.option_c_bn, q.option_d_bn, q.correct_index
+             FROM attempt_answers aa
+             JOIN questions q ON q.id=aa.question_id
+             WHERE aa.attempt_id=?
+             ORDER BY q.id ASC
+             """)) {
+            ps.setLong(1, attemptId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    AnswerRow r = new AnswerRow();
+                    r.questionId = rs.getLong("question_id");
+                    r.selectedIndex = rs.getInt("selected_index");
+                    r.isCorrect = rs.getInt("is_correct") == 1;
+                    r.score = rs.getInt("score");
+                    r.text = rs.getString("text_bn");
+                    r.a = rs.getString("option_a_bn");
+                    r.b = rs.getString("option_b_bn");
+                    r.c = rs.getString("option_c_bn");
+                    r.d = rs.getString("option_d_bn");
+                    r.correctIndex = rs.getInt("correct_index");
+                    list.add(r);
+                }
+            }
+        } catch (SQLException e) { e.printStackTrace(); }
+        return list;
+    }
+
+    public static class AnswerRow {
+        public long questionId;
+        public int selectedIndex;
+        public boolean isCorrect;
+        public int score;
+        public String text, a, b, c, d;
+        public int correctIndex;
+    }
+}
+package com.example.quiz.service;
+
+import com.example.quiz.dao.UserDao;
+import com.example.quiz.model.User;
+
+public class AuthService {
+    private final UserDao userDao = new UserDao();
+
+    public User login(String name, String email) throws IllegalArgumentException {
+        if (name == null || name.isBlank()) throw new IllegalArgumentException("অনুগ্রহ করে নাম লিখুন।");
+        if (email == null || email.isBlank() || !email.contains("@"))
+            throw new IllegalArgumentException("সঠিক ইমেইল লিখুন।");
+
+        User existing = userDao.findByEmail(email);
+        if (existing != null) {
+            existing.name = name; // keep typed name for greeting
+            return existing;
+        }
+        return userDao.insert(name.trim(), email.trim().toLowerCase());
+    }
+}
+package com.example.quiz.service;
+
+import com.example.quiz.dao.AttemptAnswerDao;
+import com.example.quiz.dao.AttemptDao;
+import com.example.quiz.dao.QuestionDao;
+import com.example.quiz.model.Question;
+
+import java.util.List;
+
+public class QuizService {
+    private final QuestionDao questionDao = new QuestionDao();
+    private final AttemptDao attemptDao = new AttemptDao();
+    private final AttemptAnswerDao answerDao = new AttemptAnswerDao();
+
+    public long startQuiz(long userId) {
+        return attemptDao.startAttempt(userId);
+    }
+
+    public List<Question> getQuestions() {
+        return questionDao.findAllOrdered();
+    }
+
+    public void submitAnswer(long attemptId, Question q, int selectedIndex) {
+        boolean correct = selectedIndex == q.correctIndex;
+        int score = correct ? q.points : 0;
+        answerDao.upsert(attemptId, q.id, selectedIndex, correct, score);
+    }
+
+    public int finishQuiz(long attemptId) {
+        int total = attemptDao.sumScore(attemptId);
+        attemptDao.finishAttempt(attemptId, total);
+        return total;
+    }
+}
+package com.example.quiz.service;
+
+import com.example.quiz.dao.AttemptAnswerDao;
+import com.example.quiz.dao.AttemptDao;
+import com.example.quiz.model.Attempt;
+
+import java.util.List;
+
+public class ScoreService {
+    private final AttemptDao attemptDao = new AttemptDao();
+    private final AttemptAnswerDao answerDao = new AttemptAnswerDao();
+
+    public List<Attempt> listAttempts(long userId) {
+        return attemptDao.findByUser(userId, 100, 0);
+    }
+
+    public List<AttemptAnswerDao.AnswerRow> getAttemptDetails(long attemptId) {
+        return answerDao.findByAttempt(attemptId);
+    }
+}
+package com.example.quiz.ui;
+
+import javafx.fxml.FXMLLoader;
+import javafx.scene.Parent;
+import javafx.scene.Scene;
+import javafx.stage.Stage;
+
+public class Navigation {
+    private static Stage stage;
+
+    public static void setStage(Stage s) { stage = s; }
+
+    public static Parent load(String path) {
+        try {
+            return FXMLLoader.load(Navigation.class.getClassLoader().getResource(path));
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    public static void navigate(String fxml, int width, int height) {
+        try {
+            Parent p = load(fxml);
+            Scene scene = new Scene(p, width, height);
+            scene.getStylesheets().add(Navigation.class.getResource("/application.css").toExternalForm());
+            stage.setScene(scene);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+}
+package com.example.quiz.ui;
+
+import com.example.quiz.AppState;
+import com.example.quiz.model.User;
+import com.example.quiz.service.AuthService;
+import javafx.event.ActionEvent;
+import javafx.fxml.FXML;
+import javafx.scene.control.*;
+
+public class LoginController {
+    @FXML private TextField nameField;
+    @FXML private TextField emailField;
+    @FXML private Button loginBtn;
+    @FXML private Label errorLabel;
+
+    private final AuthService authService = new AuthService();
+
+    @FXML
+    public void onLogin(ActionEvent e) {
+        try {
+            errorLabel.setText("");
+            User u = authService.login(nameField.getText(), emailField.getText());
+            if (u == null) throw new IllegalStateException("ব্যবহারকারী তৈরি করা যায়নি।");
+            AppState.setCurrentUser(u);
+            Navigation.navigate("fxml/dashboard.fxml", 520, 420);
+        } catch (Exception ex) {
+            errorLabel.setText(ex.getMessage() == null ? "ত্রুটি হয়েছে।" : ex.getMessage());
+        }
+    }
+}
+package com.example.quiz.ui;
+
+import com.example.quiz.AppState;
+import com.example.quiz.model.User;
+import com.example.quiz.service.QuizService;
+import javafx.fxml.FXML;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+
+public class DashboardController {
+    @FXML private Label welcomeLabel;
+    @FXML private Button startBtn;
+    @FXML private Button scoresBtn;
+    @FXML private Button logoutBtn;
+
+    private final QuizService quizService = new QuizService();
+
+    @FXML
+    public void initialize() {
+        User u = AppState.getCurrentUser();
+        welcomeLabel.setText("স্বাগতম, " + (u != null ? u.name : ""));
+    }
+
+    @FXML
+    public void startQuiz() {
+        long attemptId = quizService.startQuiz(AppState.getCurrentUser().id);
+        AppState.setCurrentAttemptId(attemptId);
+        Navigation.navigate("fxml/quiz.fxml", 600, 480);
+    }
+
+    @FXML
+    public void viewScores() {
+        Navigation.navigate("fxml/scores.fxml", 700, 480);
+    }
+
+    @FXML
+    public void logout() {
+        AppState.setCurrentUser(null);
+        AppState.setCurrentAttemptId(null);
+        Navigation.navigate("fxml/login.fxml", 420, 520);
+    }
+}
+package com.example.quiz.ui;
+
+import com.example.quiz.AppState;
+import com.example.quiz.model.Question;
+import com.example.quiz.service.QuizService;
+import javafx.fxml.FXML;
+import javafx.scene.control.*;
+
+import java.util.List;
+
+public class QuizController {
+    @FXML private Label titleLabel;
+    @FXML private Label questionLabel;
+    @FXML private RadioButton optA;
+    @FXML private RadioButton optB;
+    @FXML private RadioButton optC;
+    @FXML private RadioButton optD;
+    @FXML private Button nextBtn;
+    @FXML private Label errorLabel;
+    @FXML private ToggleGroup optionsGroup;
+
+    private final QuizService quizService = new QuizService();
+    private List<Question> questions;
+    private int index = 0;
+
+    @FXML
+    public void initialize() {
+        questions = quizService.getQuestions();
+        optionsGroup = new ToggleGroup();
+        optA.setToggleGroup(optionsGroup);
+        optB.setToggleGroup(optionsGroup);
+        optC.setToggleGroup(optionsGroup);
+        optD.setToggleGroup(optionsGroup);
+        render();
+    }
+
+    private void render() {
+        Question q = questions.get(index);
+        titleLabel.setText("প্রশ্ন " + (index + 1) + "/" + questions.size());
+        questionLabel.setText(q.textBn);
+        optA.setText("ক) " + q.a);
+        optB.setText("খ) " + q.b);
+        optC.setText("গ) " + q.c);
+        optD.setText("ঘ) " + q.d);
+        optionsGroup.selectToggle(null);
+        errorLabel.setText("");
+        nextBtn.setText(index == questions.size() - 1 ? "জমা দিন" : "পরবর্তী");
+    }
+
+    @FXML
+    public void onNext() {
+        Toggle sel = optionsGroup.getSelectedToggle();
+        if (sel == null) {
+            errorLabel.setText("একটি উত্তর নির্বাচন করুন।");
+            return;
+        }
+        int selectedIndex = sel == optA ? 0 : sel == optB ? 1 : sel == optC ? 2 : 3;
+        long attemptId = AppState.getCurrentAttemptId();
+        quizService.submitAnswer(attemptId, questions.get(index), selectedIndex);
+
+        if (index == questions.size() - 1) {
+            int total = quizService.finishQuiz(attemptId);
+            Alert a = new Alert(Alert.AlertType.INFORMATION);
+            a.setTitle("ফলাফল");
+            a.setHeaderText(null);
+            a.setContentText("আপনার মোট স্কোর: " + total + "/" + questions.size());
+            a.showAndWait();
+            Navigation.navigate("fxml/dashboard.fxml", 520, 420);
+        } else {
+            index++;
+            render();
+        }
+    }
+}
+package com.example.quiz.ui;
+
+import com.example.quiz.AppState;
+import com.example.quiz.dao.AttemptAnswerDao;
+import com.example.quiz.model.Attempt;
+import com.example.quiz.service.ScoreService;
+import javafx.collections.FXCollections;
+import javafx.fxml.FXML;
+import javafx.scene.control.*;
+
+import java.util.List;
+
+public class ScoresController {
+    @FXML private TableView<Attempt> table;
+    @FXML private TableColumn<Attempt, String> colDate;
+    @FXML private TableColumn<Attempt, String> colFinished;
+    @FXML private TableColumn<Attempt, Number> colTotal;
+    @FXML private Button backBtn;
+    @FXML private Button detailsBtn;
+
+    private final ScoreService scoreService = new ScoreService();
+
+    @FXML
+    public void initialize() {
+        colDate.setCellValueFactory(a -> new javafx.beans.property.SimpleStringProperty(a.getValue().startedAt));
+        colFinished.setCellValueFactory(a -> new javafx.beans.property.SimpleStringProperty(
+            a.getValue().finishedAt == null ? "" : a.getValue().finishedAt));
+        colTotal.setCellValueFactory(a -> new javafx.beans.property.SimpleIntegerProperty(a.getValue().totalScore));
+
+        List<Attempt> attempts = scoreService.listAttempts(AppState.getCurrentUser().id);
+        table.setItems(FXCollections.observableArrayList(attempts));
+    }
+
+    @FXML
+    public void back() {
+        Navigation.navigate("fxml/dashboard.fxml", 520, 420);
+    }
+
+    @FXML
+    public void viewDetails() {
+        Attempt sel = table.getSelectionModel().getSelectedItem();
+        if (sel == null) {
+            new Alert(Alert.AlertType.WARNING, "একটি রেকর্ড নির্বাচন করুন।").showAndWait();
+            return;
+        }
+        AttemptDetailsController.showDialog(sel.id, scoreService.getAttemptDetails(sel.id));
+    }
+}
+package com.example.quiz.ui;
+
+import com.example.quiz.dao.AttemptAnswerDao;
+import javafx.collections.FXCollections;
+import javafx.fxml.FXML;
+import javafx.fxml.FXMLLoader;
+import javafx.scene.Scene;
+import javafx.scene.control.Label;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
+import javafx.scene.control.cell.PropertyValueFactory;
+import javafx.stage.Modality;
+import javafx.stage.Stage;
+
+import java.util.List;
+
+public class AttemptDetailsController {
+    @FXML private TableView<Row> table;
+    @FXML private TableColumn<Row, String> colQ;
+    @FXML private TableColumn<Row, String> colSelected;
+    @FXML private TableColumn<Row, String> colCorrect;
+    @FXML private TableColumn<Row, String> colVerdict;
+    @FXML private TableColumn<Row, Number> colScore;
+    @FXML private Label title;
+
+    public static void showDialog(long attemptId, List<AttemptAnswerDao.AnswerRow> rows) {
+        try {
+            FXMLLoader loader = new FXMLLoader(AttemptDetailsController.class.getClassLoader().getResource("fxml/attempt_details.fxml"));
+            Stage dlg = new Stage();
+            dlg.setTitle("বিস্তারিত");
+            dlg.initModality(Modality.APPLICATION_MODAL);
+            dlg.setScene(new Scene(loader.load(), 800, 500));
+            AttemptDetailsController ctrl = loader.getController();
+            ctrl.title.setText("চেষ্টা #" + attemptId + " - বিস্তারিত উত্তর");
+            ctrl.populate(rows);
+            dlg.showAndWait();
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private void populate(List<AttemptAnswerDao.AnswerRow> rows) {
+        colQ.setCellValueFactory(new PropertyValueFactory<>("question"));
+        colSelected.setCellValueFactory(new PropertyValueFactory<>("selected"));
+        colCorrect.setCellValueFactory(new PropertyValueFactory<>("correct"));
+        colVerdict.setCellValueFactory(new PropertyValueFactory<>("verdict"));
+        colScore.setCellValueFactory(new PropertyValueFactory<>("score"));
+
+        table.setItems(FXCollections.observableArrayList(
+            rows.stream().map(Row::from).toList()
+        ));
+    }
+
+    public static class Row {
+        public String question;
+        public String selected;
+        public String correct;
+        public String verdict;
+        public int score;
+
+        public static Row from(AttemptAnswerDao.AnswerRow r) {
+            Row row = new Row();
+            row.question = r.text;
+            row.selected = labelFor(r.selectedIndex, r);
+            row.correct = labelFor(r.correctIndex, r);
+            row.verdict = r.isCorrect ? "সঠিক" : "ভুল";
+            row.score = r.score;
+            return row;
+        }
+
+        private static String labelFor(int idx, AttemptAnswerDao.AnswerRow r) {
+            return switch (idx) {
+                case 0 -> "ক) " + r.a;
+                case 1 -> "খ) " + r.b;
+                case 2 -> "গ) " + r.c;
+                default -> "ঘ) " + r.d;
+            };
+        }
+
+        // Getters required by PropertyValueFactory
+        public String getQuestion() { return question; }
+        public String getSelected() { return selected; }
+        public String getCorrect() { return correct; }
+        public String getVerdict() { return verdict; }
+        public int getScore() { return score; }
+    }
+}
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox spacing="12" alignment="CENTER" xmlns="http://javafx.com/javafx"
+      xmlns:fx="http://javafx.com/fxml"
+      fx:controller="com.example.quiz.ui.LoginController" stylesheets="@../application.css">
+    <padding><Insets top="24" right="24" bottom="24" left="24"/></padding>
+    <Label text="লগইন" styleClass="title"/>
+    <TextField fx:id="nameField" promptText="নাম"/>
+    <TextField fx:id="emailField" promptText="ইমেইল"/>
+    <Button fx:id="loginBtn" text="প্রবেশ" onAction="#onLogin" maxWidth="Infinity"/>
+    <Label fx:id="errorLabel" textFill="red"/>
+</VBox>
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox spacing="14" alignment="CENTER" xmlns="http://javafx.com/javafx"
+      xmlns:fx="http://javafx.com/fxml"
+      fx:controller="com.example.quiz.ui.DashboardController">
+    <padding><Insets top="24" right="24" bottom="24" left="24"/></padding>
+    <Label fx:id="welcomeLabel" styleClass="title" text="স্বাগতম"/>
+    <Button text="কুইজ শুরু" onAction="#startQuiz" maxWidth="240"/>
+    <Button text="স্কোর দেখুন" onAction="#viewScores" maxWidth="240"/>
+    <Button text="লগআউট" onAction="#logout" maxWidth="240"/>
+</VBox>
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox spacing="10" xmlns="http://javafx.com/javafx"
+      xmlns:fx="http://javafx.com/fxml"
+      fx:controller="com.example.quiz.ui.QuizController">
+    <padding><Insets top="18" right="18" bottom="18" left="18"/></padding>
+    <Label fx:id="titleLabel" styleClass="title" text="প্রশ্ন"/>
+    <Label fx:id="questionLabel" wrapText="true"/>
+    <VBox spacing="8">
+        <RadioButton fx:id="optA" text="ক) "/>
+        <RadioButton fx:id="optB" text="খ) "/>
+        <RadioButton fx:id="optC" text="গ) "/>
+        <RadioButton fx:id="optD" text="ঘ) "/>
+    </VBox>
+    <Label fx:id="errorLabel" textFill="red"/>
+    <Button fx:id="nextBtn" text="পরবর্তী" onAction="#onNext" maxWidth="Infinity"/>
+</VBox>
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox spacing="10" xmlns="http://javafx.com/javafx"
+      xmlns:fx="http://javafx.com/fxml"
+      fx:controller="com.example.quiz.ui.ScoresController">
+    <padding><Insets top="12" right="12" bottom="12" left="12"/></padding>
+    <Label text="স্কোরবোর্ড" styleClass="title"/>
+    <TableView fx:id="table">
+        <columns>
+            <TableColumn fx:id="colDate" text="শুরু" prefWidth="180"/>
+            <TableColumn fx:id="colFinished" text="শেষ" prefWidth="180"/>
+            <TableColumn fx:id="colTotal" text="মোট স্কোর" prefWidth="120"/>
+        </columns>
+    </TableView>
+    <HBox spacing="10">
+        <Button text="বিস্তারিত" onAction="#viewDetails"/>
+        <Button text="ফিরে যান" onAction="#back"/>
+    </HBox>
+</VBox>
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox spacing="10" xmlns="http://javafx.com/javafx"
+      xmlns:fx="http://javafx.com/fxml"
+      fx:controller="com.example.quiz.ui.AttemptDetailsController">
+    <padding><Insets top="10" right="10" bottom="10" left="10"/></padding>
+    <Label fx:id="title" styleClass="title" text="বিস্তারিত"/>
+    <TableView fx:id="table">
+        <columns>
+            <TableColumn fx:id="colQ" text="প্রশ্ন" prefWidth="280"/>
+            <TableColumn fx:id="colSelected" text="আপনার উত্তর" prefWidth="180"/>
+            <TableColumn fx:id="colCorrect" text="সঠিক উত্তর" prefWidth="180"/>
+            <TableColumn fx:id="colVerdict" text="ফলাফল" prefWidth="100"/>
+            <TableColumn fx:id="colScore" text="স্কোর" prefWidth="80"/>
+        </columns>
+    </TableView>
+</VBox>
+.root {
+    -fx-font-size: 14px;
+    -fx-font-family: "Noto Sans Bengali", "SolaimanLipi", "Segoe UI", sans-serif;
+}
+.label.title {
+    -fx-font-size: 20px;
+    -fx-font-weight: bold;
+}
+.button {
+    -fx-padding: 8 16 8 16;
+}
